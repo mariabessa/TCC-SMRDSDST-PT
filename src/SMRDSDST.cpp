@@ -68,6 +68,69 @@ solSMRDSDST SMRDSDST::construction() {
     return solution;
 }
 
+solSMRDSDST SMRDSDST::constructionGRASP(double rclPercent) {
+    rclPercent = std::clamp(rclPercent, 0.0, 1.0);
+
+    std::random_device randomDevice;
+    std::mt19937 generator(randomDevice());
+    std::vector<int> remainingJobs;
+    remainingJobs.reserve(numberJobs);
+    for (int job = 1; job <= numberJobs; ++job) {
+        remainingJobs.push_back(job);
+    }
+
+    std::sort(remainingJobs.begin(), remainingJobs.end(),
+              [this](int left, int right) {
+                  if (release[left - 1] != release[right - 1]) {
+                      return release[left - 1] < release[right - 1];
+                  }
+                  return left < right;
+              });
+
+    const int firstRclSize = std::max(
+        1, static_cast<int>(std::ceil(rclPercent * remainingJobs.size())));
+    std::uniform_int_distribution<int> firstDistribution(
+        0, firstRclSize - 1);
+    const int firstJob = remainingJobs[firstDistribution(generator)];
+
+    solSMRDSDST solution;
+    solution.sequence.push_back(firstJob);
+    remainingJobs.erase(std::find(remainingJobs.begin(), remainingJobs.end(),
+                                  firstJob));
+
+    int currentTime = release[firstJob - 1] + processing[firstJob - 1] +
+                      setup[0][firstJob - 1];
+    int lastJob = firstJob;
+
+    while (!remainingJobs.empty()) {
+        std::vector<std::pair<int, int>> candidates;
+        candidates.reserve(remainingJobs.size());
+        for (int job : remainingJobs) {
+            int idle = std::max(0, release[job - 1] - currentTime);
+            candidates.emplace_back(idle, job);
+        }
+
+        std::sort(candidates.begin(), candidates.end());
+        const int rclSize = std::max(
+            1, static_cast<int>(std::ceil(rclPercent * candidates.size())));
+        std::uniform_int_distribution<int> distribution(0, rclSize - 1);
+        const int selectedJob = candidates[distribution(generator)].second;
+
+        solution.sequence.push_back(selectedJob);
+        currentTime = std::max(currentTime, release[selectedJob - 1]) +
+                      setup[lastJob][selectedJob - 1] +
+                      processing[selectedJob - 1];
+        lastJob = selectedJob;
+        remainingJobs.erase(std::find(remainingJobs.begin(), remainingJobs.end(),
+                                      selectedJob));
+    }
+
+    solution.evalSol = evaluate(solution);
+    solution.Nup = false;
+    solution.Ndown = false;
+    return solution;
+}
+
 solSMRDSDST SMRDSDST::constructionBeamSearch(
     int width, int beamSize, double gamma) {
     struct BeamNode { // sol parcial durante a busca

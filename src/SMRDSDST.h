@@ -48,6 +48,7 @@ public:
     SMRDSDST(std::string filename);
 
     solSMRDSDST construction() override;
+    solSMRDSDST constructionGRASP(double rclPercent = 0.2);
     solSMRDSDST constructionBeamSearch(
         int width = 2, int beamSize = 8, double gamma = 0.01);
     solSMRDSDST neighbor(solSMRDSDST sol) override;

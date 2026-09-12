@@ -18,16 +18,21 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Evaluate = " << value << "\n";
 
-    bool useBeamSearch = argc > 1 && std::string(argv[1]) == "beam";
+    std::string constructionMode = argc > 1 ? argv[1] : "random";
+    bool useBeamSearch = constructionMode == "beam";
+    bool useGrasp = constructionMode == "grasp";
     int width = argc > 2 ? std::atoi(argv[2]) : 2;
     int beamSize = argc > 3 ? std::atoi(argv[3]) : 8;
     double gamma = argc > 4 ? std::atof(argv[4]) : 0.01;
+    double rclPercent = argc > 2 ? std::atof(argv[2]) : 0.2;
 
     solSMRDSDST initial = useBeamSearch
         ? problem.constructionBeamSearch(width, beamSize, gamma)
-        : problem.construction();
+        : useGrasp ? problem.constructionGRASP(rclPercent)
+                   : problem.construction();
     std::cout << (useBeamSearch ? "Initial beam-search construction: "
-                                : "Initial random construction: ");
+                 : useGrasp ? "Initial GRASP construction: "
+                            : "Initial random construction: ");
     for (int j : initial.sequence) std::cout << j << " ";
     std::cout << "\n";
     std::cout << "Initial evaluate = " << initial.evalSol << "\n";

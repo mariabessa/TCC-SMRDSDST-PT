@@ -1,8 +1,10 @@
 #include <iostream>
+#include <cstdlib>
 #include <vector>
+#include <cassert>
 #include "SMRDSDST.h"
 
-int main() {
+int main(int argc, char* argv[]) {
     std::string filename = "data/instances/Instances/in02_001.dat"; 
     SMRDSDST problem(filename);
 
@@ -16,11 +18,34 @@ int main() {
 
     std::cout << "Evaluate = " << value << "\n";
 
-    solSMRDSDST initial = problem.construction();
-    std::cout << "Initial construction: ";
+    bool useBeamSearch = argc > 1 && std::string(argv[1]) == "beam";
+    int width = argc > 2 ? std::atoi(argv[2]) : 2;
+    int beamSize = argc > 3 ? std::atoi(argv[3]) : 8;
+    double gamma = argc > 4 ? std::atof(argv[4]) : 0.01;
+
+    solSMRDSDST initial = useBeamSearch
+        ? problem.constructionBeamSearch(width, beamSize, gamma)
+        : problem.construction();
+    std::cout << (useBeamSearch ? "Initial beam-search construction: "
+                                : "Initial random construction: ");
     for (int j : initial.sequence) std::cout << j << " ";
     std::cout << "\n";
     std::cout << "Initial evaluate = " << initial.evalSol << "\n";
+
+    if (argc > 1 && std::string(argv[1]) == "validate") {
+        SwapValidationStats stats = problem.validateSwapNeighborhood(initial);
+        int jobs = static_cast<int>(initial.sequence.size());
+        int expectedRebuilds = 1;
+        int expectedConcats = jobs * (jobs + 1) / 2 + 6 * stats.neighbors;
+
+        assert(stats.rebuilds == expectedRebuilds);
+        assert(stats.concatenations == expectedConcats);
+
+        std::cout << "Validacao\n"
+                  << "vizinhos: " << stats.neighbors << "\n"
+                  << "rebuilds: " << stats.rebuilds << "\n"
+                  << "concatenations: " << stats.concatenations << "\n";
+    }
 
     return 0;
 }

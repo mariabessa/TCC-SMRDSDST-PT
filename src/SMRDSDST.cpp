@@ -1,10 +1,17 @@
 #include "SMRDSDST.h"
 #include <algorithm>
+#include <cmath>
 #include <random>
 #include <iostream>
+#include <cassert>
+
+namespace {
+int countRebuild = 0;
+int countConcat = 0;
+}
 
 
-SMRDSDST::SMRDSDST(std::string filename){
+SMRDSDST::SMRDSDST(std::string filename){	  
 	
 	std::string line; 
     std::ifstream ifs;
@@ -58,6 +65,168 @@ solSMRDSDST SMRDSDST::construction() {
     solution.Nup = false;
     solution.Ndown = false;
 
+    return solution;
+}
+
+solSMRDSDST SMRDSDST::constructionBeamSearch(
+    int width, int beamSize, double gamma) {
+    struct BeamNode { // sol parcial durante a busca
+        std::vector<int> sequence;
+        int completionTime = 0;
+        int lowerBound = 0; // estimativa otimista
+    };
+
+    width = std::max(1, width);
+    beamSize = std::max(1, beamSize);
+    gamma = std::max(0.0, gamma);
+    std::random_device randomDevice;
+    std::mt19937 generator(randomDevice());
+
+    // calc o completiontime qnd um novo job é anexado
+    auto completionTime = [this](const BeamNode& node, int job) {
+        int lastJob = node.sequence.empty() ? 0 : node.sequence.back();
+        return std::max(node.completionTime, release[job - 1]) +
+               setup[lastJob][job - 1] + processing[job - 1];
+    };
+
+    // calc um limite inferior  para ordenar os nós promissores.
+    auto lowerBound = [this](const BeamNode& node) {
+        std::vector<bool> scheduled(numberJobs + 1, false);
+        for (int job : node.sequence) {
+            scheduled[job] = true;
+        }
+        std::vector<int> unscheduled;
+        for (int job = 1; job <= numberJobs; ++job) {
+            if (!scheduled[job]) {
+                unscheduled.push_back(job);
+            }
+        }
+
+      
+        if (unscheduled.empty()) { 
+            return node.completionTime;   // se a sequência já está completa, o LB é o próprio makespan
+        }
+
+        int minimumRelease = release[unscheduled.front() - 1];
+        int processingSum = 0;
+        int setupSum = 0;
+        int lastJob = node.sequence.empty() ? 0 : node.sequence.back();
+
+        // p/ cada job restante, usa o menor setup possível para aquelas tarefas que ja foram alocadas e soma também seu processamento
+        for (int job : unscheduled) {
+            minimumRelease = std::min(minimumRelease, release[job - 1]);
+            processingSum += processing[job - 1];
+
+            int minimumSetup = setup[lastJob][job - 1];
+            for (int predecessor : unscheduled) {
+                if (predecessor != job) {
+                    minimumSetup = std::min(
+                        minimumSetup, setup[predecessor][job - 1]);
+                }
+            }
+            setupSum += minimumSetup;
+        }
+
+        return std::max(node.completionTime, minimumRelease) +
+               setupSum + processingSum;
+    };
+
+    // nível 0: a raiz ainda não contém nenhum job.
+    BeamNode root;
+    root.lowerBound = lowerBound(root);
+    std::vector<BeamNode> currentLevel{root};
+
+    for (int level = 0; level < numberJobs; ++level) {
+        std::vector<BeamNode> nextLevel;
+        bool isLastJob = level == numberJobs - 1;
+
+        // expansao de cada nó que sobreviveu à poda do nível anterior
+        for (const BeamNode& node : currentLevel) {
+            std::vector<bool> scheduled(numberJobs + 1, false);
+            for (int job : node.sequence) {
+                scheduled[job] = true;
+            }
+
+            // cada par (tempo de ociosidade induzido, job) -> jobs com menor ociosidade são considerados primeiro
+            std::vector<std::pair<int, int>> jobsByIdle;
+            for (int job = 1; job <= numberJobs; ++job) {
+                if (scheduled[job]) {
+                    continue;
+                }
+
+                int lastJob = node.sequence.empty() ? 0 : node.sequence.back();
+                int idle = std::max(0, release[job - 1] - node.completionTime) +
+                           setup[lastJob][job - 1];
+                jobsByIdle.emplace_back(idle, job);
+            }
+
+            std::sort(jobsByIdle.begin(), jobsByIdle.end());
+            if (isLastJob) {
+                jobsByIdle.resize(1); // no último nível, só existe um job restante.
+            } else if (static_cast<int>(jobsByIdle.size()) > width) {
+                jobsByIdle.resize(width);
+            }
+
+            // adicionando um job a seq
+            for (const auto& [idle, job] : jobsByIdle) {
+                (void)idle;
+                BeamNode child = node;
+                child.sequence.push_back(job);
+                child.completionTime = completionTime(node, job);
+                child.lowerBound = isLastJob
+                    ? child.completionTime
+                    : lowerBound(child);
+                nextLevel.push_back(std::move(child));
+            }
+        }
+
+        // poda global do nível: mantém apenas beamSize nós
+        if (!isLastJob && static_cast<int>(nextLevel.size()) > beamSize) {
+            // O LB é o principaç critério
+            std::sort(nextLevel.begin(), nextLevel.end(),
+                [](const BeamNode& left, const BeamNode& right) {
+                    if (left.lowerBound != right.lowerBound) {
+                        return left.lowerBound < right.lowerBound;
+                    }
+                    if (left.completionTime != right.completionTime) {
+                        return left.completionTime < right.completionTime;
+                    }
+                    return left.sequence < right.sequence;
+                });
+
+            // gamma aumenta temporariamente a lista de candidatos. candidatePoolSize = (1 + gamma) * beamSize. e embaralha os melhores candidatos para gerar diversidade.
+            int candidatePoolSize = static_cast<int>(std::floor(
+                (1.0 + gamma) * static_cast<double>(beamSize)));
+            candidatePoolSize = std::min(candidatePoolSize,
+                                          static_cast<int>(nextLevel.size()));
+            if (candidatePoolSize > beamSize) {
+                std::shuffle(nextLevel.begin(),
+                             nextLevel.begin() + candidatePoolSize,
+                             generator);
+            }
+            nextLevel.resize(beamSize);
+        }
+
+        // os nós sobreviventes serão expandidos no próximo nível
+        currentLevel = std::move(nextLevel);
+    }
+
+    // ao chegar ao último nível, escolhe a sequência completa de menor custo
+    solSMRDSDST solution;
+    if (!currentLevel.empty()) {
+        const BeamNode* best = &currentLevel.front();
+        for (const BeamNode& node : currentLevel) {
+            if (node.completionTime < best->completionTime ||
+                (node.completionTime == best->completionTime &&
+                 node.sequence < best->sequence)) {
+                best = &node;
+            }
+        }
+        solution.sequence = best->sequence;
+        solution.evalSol = best->completionTime;
+    }
+    solution.Nup = false;
+    solution.Ndown = false;
     return solution;
 }
 
@@ -135,13 +304,67 @@ solSMRDSDST SMRDSDST::neighborInversion(solSMRDSDST sol) {
     return neighbor;
 }
 
+solSMRDSDST SMRDSDST::localSearchSwap(solSMRDSDST solution) {
+    solution.evalSol = evaluate(solution);
+
+    while (true) {
+        bool improved = false;
+
+        for (int first = 0; first < numberJobs && !improved; ++first) {
+            for (int second = first + 1; second < numberJobs; ++second) {
+                double candidateValue = evaluateSwap(solution, first, second);
+                if (candidateValue < solution.evalSol) {
+                    std::swap(solution.sequence[first], solution.sequence[second]);
+                    solution.evalSol = candidateValue;
+                    improved = true;
+                    break;
+                }
+            }
+        }
+
+        if (!improved) {
+            break;
+        }
+    }
+
+    return solution;
+}
+
+SwapValidationStats SMRDSDST::validateSwapNeighborhood(
+    const solSMRDSDST& solution) const {
+    countRebuild = 0;
+    countConcat = 0;
+
+    int neighbors = 0;
+    for (int first = 0; first < static_cast<int>(solution.sequence.size());
+         ++first) {
+        for (int second = first + 1;
+             second < static_cast<int>(solution.sequence.size()); ++second) {
+            double fastValue = evaluateSwap(solution, first, second);
+
+            solSMRDSDST clone = solution;
+            std::swap(clone.sequence[first], clone.sequence[second]);
+            double slowValue = evaluateSequence(clone.sequence);
+
+            assert(fastValue == slowValue);
+            ++neighbors;
+        }
+    }
+
+    return {countRebuild, countConcat, neighbors};
+}
+
 // [3, 4, 11, 20, 7, 10, 13, 1, 21, 9, 8, 19, 17, 16, 14, 5, 25, 6, 22, 15, 24, 12, 23, 18, 2]
 
 double SMRDSDST::evaluate(solSMRDSDST sol) {
+    return evaluateSequence(sol.sequence);
+}
+
+double SMRDSDST::evaluateSequence(const std::vector<int>& sequence) const {
     int currentTime = 0;
     int lastJob = 0;
 
-    for (int jobIndex : sol.sequence) {
+    for (int jobIndex : sequence) {
         int setupTime = setup[lastJob][jobIndex - 1];
         int startTime = std::max(currentTime, release[jobIndex - 1]);
         currentTime = startTime + processing[jobIndex - 1] + setupTime;
@@ -149,4 +372,181 @@ double SMRDSDST::evaluate(solSMRDSDST sol) {
     }
 
     return static_cast<double>(currentTime);
+}
+
+SMRDSDST::ConcatState SMRDSDST::singleJobState(int job) const {
+    // uma tarefa isolada ja e um bloco: E e o release e D e o processamento.
+    ConcatState state;
+    state.F = job;
+    state.L = job;
+    state.E = release[job - 1];
+    state.D = processing[job - 1];
+    state.empty = false;
+    return state;
+}
+
+SMRDSDST::ConcatState SMRDSDST::concatenate(
+    const ConcatState& left, const ConcatState& right) const {
+    ++countConcat;
+
+    if (left.empty) {
+        return right;
+    }
+    if (right.empty) {
+        return left;
+    }
+
+    // Algoritmo 3 Anand: junta os blocos e calcula o ocio necessario antes da direita
+    int transition = setup[left.L][right.F - 1];
+    int completionLeft = left.E + left.D;
+    int idle = 0;
+
+    if (completionLeft < right.E) {
+        if (completionLeft < release[right.F - 1]) {
+            idle = release[right.F - 1] - completionLeft;
+        }
+        if (completionLeft + idle + transition < right.E) {
+            idle = right.E - (completionLeft + transition);
+        }
+    }
+
+    ConcatState result;
+    result.F = left.F;
+    result.L = right.L;
+    // e desloca o inicio do bloco e D acumula duracoes e o setup da transicao
+    result.E = left.E + idle;
+    result.D = left.D + right.D + transition;
+    result.empty = false;
+    return result;
+}
+
+void SMRDSDST::rebuildIntervalStates(const std::vector<int>& sequence) const {
+    ++countRebuild;
+
+    std::size_t size = sequence.size();
+    intervalStates.assign(size + 1, std::vector<ConcatState>(size + 1));
+    reverseIntervalStates.assign(size + 1,
+                                 std::vector<ConcatState>(size + 1));
+
+    for (std::size_t start = 0; start < size; ++start) {
+        ConcatState state;
+        for (std::size_t end = start; end < size; ++end) {
+            // cada entrada guarda o estado agregado do intervalo [start, end]
+            state = concatenate(state, singleJobState(sequence[end]));
+            intervalStates[start][end + 1] = state;
+
+            // Mesmo intervalo, mas na ordem necessaria para uma inversao.
+            ConcatState reverseState = reverseIntervalStates[start][end];
+            reverseIntervalStates[start][end + 1] = concatenate(
+                singleJobState(sequence[end]), reverseState);
+        }
+    }
+
+    cachedSequence = sequence;
+}
+
+void SMRDSDST::ensureIntervalStates(const std::vector<int>& sequence) const {
+    if (sequence != cachedSequence || intervalStates.size() != sequence.size() + 1) {
+        rebuildIntervalStates(sequence);
+    }
+}
+
+double SMRDSDST::makespanWithDummy(const ConcatState& state) const {
+    if (state.empty) {
+        return 0.0;
+    }
+
+    ConcatState dummy;
+    dummy.F = 0;
+    dummy.L = 0;
+    dummy.E = 0;
+    dummy.D = 0;
+    dummy.empty = false;
+
+    // O dummy injeta o setup inicial s_0j na avaliacao final
+    ConcatState finalState = concatenate(dummy, state);
+    return static_cast<double>(finalState.E + finalState.D);
+}
+
+double SMRDSDST::evaluateSwap(
+    const solSMRDSDST& sol, int first, int second) const {
+    if (first < 0 || second < 0 || first >= static_cast<int>(sol.sequence.size()) ||
+        second >= static_cast<int>(sol.sequence.size()) || first == second) {
+        return evaluateSequence(sol.sequence);
+    }
+
+    if (first > second) {
+        std::swap(first, second);
+    }
+
+    ensureIntervalStates(sol.sequence);
+
+    ConcatState candidate;
+    candidate = concatenate(candidate, intervalStates[0][first]);
+    candidate = concatenate(candidate, singleJobState(sol.sequence[second]));
+    candidate = concatenate(candidate, intervalStates[first + 1][second]);
+    candidate = concatenate(candidate, singleJobState(sol.sequence[first]));
+    candidate = concatenate(candidate, intervalStates[second + 1][sol.sequence.size()]);
+
+    return makespanWithDummy(candidate);
+}
+
+double SMRDSDST::evaluateInsertion(
+    const solSMRDSDST& sol, int blockStart, int blockSize,
+    int insertionPosition) const {
+    const int sequenceSize = static_cast<int>(sol.sequence.size());
+    if (blockStart < 0 || blockSize <= 0 ||
+        blockStart + blockSize > sequenceSize || insertionPosition < 0 ||
+        insertionPosition > sequenceSize - blockSize) {
+        return evaluateSequence(sol.sequence);
+    }
+
+    ensureIntervalStates(sol.sequence);
+
+    ConcatState candidate;
+    if (insertionPosition < blockStart) {
+        candidate = concatenate(candidate,
+                                intervalStates[0][insertionPosition]);
+        candidate = concatenate(candidate,
+                                intervalStates[blockStart][blockStart + blockSize]);
+        candidate = concatenate(candidate,
+                                intervalStates[insertionPosition][blockStart]);
+        candidate = concatenate(candidate,
+                                intervalStates[blockStart + blockSize][sequenceSize]);
+    } else {
+        candidate = concatenate(candidate, intervalStates[0][blockStart]);
+        candidate = concatenate(candidate,
+                                intervalStates[blockStart + blockSize]
+                                             [insertionPosition + blockSize]);
+        candidate = concatenate(candidate,
+                                intervalStates[blockStart][blockStart + blockSize]);
+        candidate = concatenate(candidate,
+                                intervalStates[insertionPosition + blockSize]
+                                             [sequenceSize]);
+    }
+
+    return makespanWithDummy(candidate);
+}
+
+double SMRDSDST::evaluateInversion(
+    const solSMRDSDST& sol, int first, int last) const {
+    const int sequenceSize = static_cast<int>(sol.sequence.size());
+    if (first < 0 || last < 0 || first >= sequenceSize ||
+        last >= sequenceSize) {
+        return evaluateSequence(sol.sequence);
+    }
+
+    if (first > last) {
+        std::swap(first, last);
+    }
+
+    ensureIntervalStates(sol.sequence);
+
+    ConcatState candidate;
+    candidate = concatenate(candidate, intervalStates[0][first]);
+    candidate = concatenate(candidate,
+                            reverseIntervalStates[first][last + 1]);
+    candidate = concatenate(candidate, intervalStates[last + 1][sequenceSize]);
+
+    return makespanWithDummy(candidate);
 }

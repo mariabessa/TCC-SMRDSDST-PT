@@ -4,6 +4,8 @@
 #include <random>
 #include <iostream>
 #include <cassert>
+#include <limits>
+#include <stdexcept>
 
 namespace {
 int countRebuild = 0;
@@ -51,6 +53,56 @@ SMRDSDST::SMRDSDST(std::string filename){
 }
 
 solSMRDSDST SMRDSDST::construction() {
+    switch (initialConstructionMode) {
+    case InitialConstructionMode::Random:
+        return constructionRandom();
+    case InitialConstructionMode::Grasp:
+        break;
+    case InitialConstructionMode::Beam:
+        break;
+    }
+
+    const int constructionIndex = constructionCounter.fetch_add(1);
+    const double previousRandomCount =
+        std::floor(constructionIndex * initialRandomPercent);
+    const double currentRandomCount =
+        std::floor((constructionIndex + 1) * initialRandomPercent);
+    if (currentRandomCount > previousRandomCount) {
+        return constructionRandom();
+    }
+
+    if (initialConstructionMode == InitialConstructionMode::Grasp) {
+        return constructionGRASP(initialRclPercent);
+    }
+
+    return constructionBeamSearch(initialBeamWidth, initialBeamSize,
+                                  initialBeamGamma);
+}
+
+void SMRDSDST::setConstructionMode(const std::string& mode,
+                                    double rclPercent, int beamWidth,
+                                    int beamSize, double beamGamma,
+                                    double randomPercent) {
+    if (mode == "random") {
+        initialConstructionMode = InitialConstructionMode::Random;
+    } else if (mode == "grasp") {
+        initialConstructionMode = InitialConstructionMode::Grasp;
+    } else if (mode == "beam") {
+        initialConstructionMode = InitialConstructionMode::Beam;
+    } else {
+        throw std::invalid_argument(
+            "construction mode must be random, grasp or beam");
+    }
+
+    initialRclPercent = rclPercent;
+    initialBeamWidth = beamWidth;
+    initialBeamSize = beamSize;
+    initialBeamGamma = beamGamma;
+    initialRandomPercent = std::clamp(randomPercent, 0.0, 1.0);
+    constructionCounter.store(0);
+}
+
+solSMRDSDST SMRDSDST::constructionRandom() {
     solSMRDSDST solution;
     std::random_device randomDevice;
     std::mt19937 generator(randomDevice());
@@ -68,6 +120,7 @@ solSMRDSDST SMRDSDST::construction() {
     return solution;
 }
 
+// segundo metodo de construção GRASP do artigo de Anand. A cada passo, escolhe um job aleatório do RCL (Restricted Candidate List) baseado no idle time induzido
 solSMRDSDST SMRDSDST::constructionGRASP(double rclPercent) {
     rclPercent = std::clamp(rclPercent, 0.0, 1.0);
 
@@ -295,9 +348,83 @@ solSMRDSDST SMRDSDST::constructionBeamSearch(
 
 
 solSMRDSDST SMRDSDST::neighbor(solSMRDSDST sol) {
-    return neighborSwap(sol);
-    // return neighborLBlockInsertion(sol, 2);
-    // return neighborInversion(sol);
+    return neighborGuided(std::move(sol));
+}
+
+solSMRDSDST SMRDSDST::neighborGuided(
+    solSMRDSDST sol, int candidateCount) {
+    if (sol.sequence.size() < 2 || candidateCount <= 0) {
+        return sol;
+    }
+
+    std::random_device randomDevice;
+    std::mt19937 generator(randomDevice());
+    std::uniform_int_distribution<int> moveDistribution(0, 2);
+    const int sequenceSize = static_cast<int>(sol.sequence.size());
+
+    solSMRDSDST bestCandidate;
+    double bestValue = std::numeric_limits<double>::infinity();
+
+    for (int candidateIndex = 0; candidateIndex < candidateCount;
+         ++candidateIndex) {
+        solSMRDSDST candidate = sol;
+        double candidateValue;
+        const int moveType = moveDistribution(generator);
+
+        if (moveType == 0) {
+            std::uniform_int_distribution<int> positionDistribution(
+                0, sequenceSize - 1);
+            int first = positionDistribution(generator);
+            int second = positionDistribution(generator);
+            while (first == second) {
+                second = positionDistribution(generator);
+            }
+            candidateValue = evaluateSwap(sol, first, second);
+            std::swap(candidate.sequence[first], candidate.sequence[second]);
+        } else if (moveType == 1) {
+            std::uniform_int_distribution<int> startDistribution(
+                0, sequenceSize - 1);
+            const int blockStart = startDistribution(generator);
+            std::uniform_int_distribution<int> sizeDistribution(
+                1, sequenceSize - blockStart);
+            const int blockSize = sizeDistribution(generator);
+            std::uniform_int_distribution<int> insertionDistribution(
+                0, sequenceSize - blockSize);
+            const int insertionPosition = insertionDistribution(generator);
+
+            candidateValue = evaluateInsertion(
+                sol, blockStart, blockSize, insertionPosition);
+            std::vector<int> block(
+                candidate.sequence.begin() + blockStart,
+                candidate.sequence.begin() + blockStart + blockSize);
+            candidate.sequence.erase(
+                candidate.sequence.begin() + blockStart,
+                candidate.sequence.begin() + blockStart + blockSize);
+            candidate.sequence.insert(
+                candidate.sequence.begin() + insertionPosition,
+                block.begin(), block.end());
+        } else {
+            std::uniform_int_distribution<int> positionDistribution(
+                0, sequenceSize - 1);
+            int first = positionDistribution(generator);
+            int last = positionDistribution(generator);
+            if (first > last) {
+                std::swap(first, last);
+            }
+
+            candidateValue = evaluateInversion(sol, first, last);
+            std::reverse(candidate.sequence.begin() + first,
+                         candidate.sequence.begin() + last + 1);
+        }
+
+        if (candidateValue < bestValue) {
+            candidate.evalSol = candidateValue;
+            bestValue = candidateValue;
+            bestCandidate = std::move(candidate);
+        }
+    }
+
+    return bestCandidate;
 }
 
 // troca as pos de dois jobs quaisquer dentro da sequência

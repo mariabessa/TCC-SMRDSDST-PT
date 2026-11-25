@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# target-runner CONFIG_ID INSTANCE_ID SEED INSTANCE [params] -> gap % sobre o melhor do Anand
+set -u
+config_id=$1; instance_id=$2; seed=$3; instance=$4; shift 4
+
+binary=${BINARY:-build/mainSMRDSDST}
+budget=${BUDGET_CALLS:-}
+fixed_ptl=${PTL:-}
+ptl_by_size=${PTL_BY_SIZE:-}
+anand_csv=${ANAND_CSV:-data/instances/ILS-BS/ResultsILS-BS.csv}
+export TMAX_MODE=${TMAX_MODE:-descent}
+if [[ $TMAX_MODE == fixed ]]; then
+  if [[ -z ${TMAX:-} ]]; then echo "TMAX_MODE=fixed exige TMAX=<valor>" >&2; exit 1; fi
+  tmax=$TMAX; unset TMAX_MODE
+else tmax=1; fi
+
+mask=(1 1 1 1 1 1 1 1 1 1)
+neighbor_mode=random candidates=12 tmin=1
+replicas=6 mcl=500 temp_dist=3 update_type=0 update_freq=4 construction=grasp random_pct=0.5
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --op-swap) mask[0]=$2 ;;
+    --op-insertion) mask[1]=$2 ;;
+    --op-lblock-insertion) mask[2]=$2 ;;
+    --op-inversion) mask[3]=$2 ;;
+    --op-swap-guided) mask[4]=$2 ;;
+    --op-insertion-guided) mask[5]=$2 ;;
+    --op-setup-swap) mask[6]=$2 ;;
+    --op-setup-insertion) mask[7]=$2 ;;
+    --op-setup-inversion) mask[8]=$2 ;;
+    --op-setup-lblock) mask[9]=$2 ;;
+    --neighbor-mode) neighbor_mode=$2 ;;
+    --candidates) candidates=$2 ;;
+    --tmin) tmin=$2 ;;
+    --replicas) replicas=$2 ;;
+    --mcl) mcl=$2 ;;
+    --temp-dist) temp_dist=$2 ;;
+    --update-type) update_type=$2 ;;
+    --update-freq) update_freq=$2 ;;
+    --construction) construction=$2 ;;
+    --random-pct) random_pct=$2 ;;
+    *) echo "parametro desconhecido: $1" >&2; exit 1 ;;
+  esac
+  shift 2
+done
+threads=${THREADS:-$replicas}
+
+operators=$(IFS=; echo "${mask[*]}")
+if [[ -n $budget ]]; then
+  ptl=$(( (budget + replicas * mcl - 1) / (replicas * mcl) ))
+elif [[ -n $fixed_ptl ]]; then
+  ptl=$fixed_ptl
+else
+  if [[ -z $ptl_by_size ]]; then echo "defina PTL_BY_SIZE (ex.: \"25:1200 50:4800 ...\")" >&2; exit 1; fi
+  jobs=$(awk 'NR == 1 { print $1; exit }' "$instance")
+  base_ptl=""
+  for pair in $ptl_by_size; do [[ ${pair%%:*} == "$jobs" ]] && base_ptl=${pair##*:}; done
+  if [[ -z $base_ptl ]]; then echo "sem PTL para n=$jobs em PTL_BY_SIZE" >&2; exit 1; fi
+  ptl=$(( (base_ptl * 500 + mcl / 2) / mcl ))
+fi
+temp_update=$(( ptl / update_freq ))
+name=$(basename "$instance")
+best=$(awk -F, -v n="$name" '$1 == n { print $2; exit }' "$anand_csv")
+if [[ -z "$best" ]]; then echo "sem referencia do Anand para $name" >&2; exit 1; fi
+
+export SEED=$seed NEIGHBOR_MODE=$neighbor_mode NEIGHBOR_OPERATORS=$operators
+export NEIGHBOR_CANDIDATES=$candidates
+
+out=$("$binary" "$instance" pt "$tmin" "$tmax" "$replicas" "$mcl" "$ptl" \
+  "$temp_dist" "$update_type" "$temp_update" "$threads" "$construction" 0.2 2 8 0.01 "$random_pct") || {
+  echo "execucao falhou (config $config_id): $out" >&2; exit 1; }
+cmax=$(printf '%s\n' "$out" | awk -F= '$1 == "solution" { print $2; exit }')
+awk -v c="$cmax" -v b="$best" 'BEGIN { printf "%.6f\n", 100 * (c - b) / b }'

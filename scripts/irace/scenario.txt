@@ -1,0 +1,10 @@
+# irace --scenario scripts/irace/scenario.txt  (da raiz do projeto)
+parameterFile = "parameters.txt"
+trainInstancesFile = "instances.txt"
+trainInstancesDir = ""
+targetRunner = "target-runner"
+targetCmdline = "{configurationID} {instanceID} {seed} {instance} {targetRunnerArgs}"
+maxExperiments = 3000
+logFile = "results/SMRDSDST/irace_r6t6/irace.Rdata"
+parallel = 1
+seed = 1

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMRDSDST Gantt</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="page">
+    <header class="toolbar">
+      <div>
+        <p class="eyebrow">SMRDSDST</p>
+        <h1>Solution Gantt</h1>
+      </div>
+      <label class="file-button">
+        Open result files
+        <input id="file-input" type="file" accept="application/json,.json" multiple>
+      </label>
+      <label class="file-button secondary">
+        Open result folder
+        <input id="folder-input" type="file" webkitdirectory directory multiple>
+      </label>
+    </header>
+
+    <div class="file-selector">
+      <label for="result-select">Solution</label>
+      <button id="prev-button" type="button" title="Previous (left arrow)" disabled>&larr;</button>
+      <select id="result-select" disabled>
+        <option>Open one or more JSON result files</option>
+      </select>
+      <button id="next-button" type="button" title="Next (right arrow)" disabled>&rarr;</button>
+      <input id="filter-input" type="search" placeholder="Filter by name (e.g. in18_30)" disabled>
+      <span id="list-count"></span>
+      <label class="fit-label"><input id="fit-toggle" type="checkbox" checked> Fit to window</label>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+
+    <section class="summary" aria-live="polite">
+      <div><span>Instance</span><strong id="instance-name">-</strong></div>
+      <div><span>Source</span><strong id="source-name">-</strong></div>
+      <div><span>Jobs</span><strong id="job-count">-</strong></div>
+      <div><span>Makespan</span><strong id="makespan">-</strong></div>
+      <div><span>Selected</span><strong id="selected-job">-</strong></div>
+    </section>
+
+    <section class="chart-panel">
+      <div id="empty-state">Open a Gantt JSON file (or drop files here) to render the schedule.</div>
+      <div id="chart"></div>
+    </section>
+
+    <div class="legend" aria-label="Legend">
+      <span><i class="swatch idle"></i>Idle</span>
+      <span><i class="swatch setup"></i>Setup</span>
+      <span><i class="swatch processing"></i>Processing</span>
+    </div>
+  </main>
+
+  <div id="tooltip" class="tooltip" role="status"></div>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+  <script src="chart.js"></script>
+</body>
+</html>

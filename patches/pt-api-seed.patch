@@ -1,0 +1,62 @@
+diff --git a/include/Node.h b/include/Node.h
+index d6f56fa..7435159 100755
+--- a/include/Node.h
++++ b/include/Node.h
+@@ -8,6 +8,8 @@
+ #include <atomic>
+ #include <algorithm>
+ #include <iostream>
++#include <cstdlib>
++#include <random>
+ #include "Problem.h"
+ 
+ using namespace std;
+@@ -45,6 +47,16 @@ Node::Node(){
+ 	start = std::chrono::high_resolution_clock::now();
+ }
+ 
++inline unsigned nodeSeed(){
++	static std::atomic<unsigned> counter{0};
++	const unsigned index = counter.fetch_add(1);
++	const char* seedEnv = std::getenv("SEED");
++	if(seedEnv != nullptr){
++		return static_cast<unsigned>(std::strtoul(seedEnv, nullptr, 10)) * 1000003u + index + 1u;
++	}
++	return std::random_device{}() + index;
++}
++
+ Node::~Node(){
+ }
+ 
+diff --git a/include/NodeMCMC.h b/include/NodeMCMC.h
+index 66045ed..156f778 100755
+--- a/include/NodeMCMC.h
++++ b/include/NodeMCMC.h
+@@ -71,6 +71,7 @@ NodeMCMC<S>::NodeMCMC(int MCL_, atomic<int>* PTL_, double temp_, Problem<S>* pro
+ 	maxtime = timePTEnd;
+ 	maxPercPTL = maxPerc;
+ 	indexPT = pool_->getIndexPT();
++	gen.seed(nodeSeed());
+ 	sol = prob->construction();
+ 	bestSol = sol;
+ 				
+diff --git a/include/NodeSwap.h b/include/NodeSwap.h
+index db6ecb6..6d570c8 100755
+--- a/include/NodeSwap.h
++++ b/include/NodeSwap.h
+@@ -41,6 +41,7 @@ NodeSwap<S>::NodeSwap(Node* left_, Node* right_, Consumer<S> *pool_, atomic<int>
+ 	indexPT = pool_->getIndexPT();
+ 	replicaEstL = new ReplicaEst();
+ 	replicaEstR = new ReplicaEst();
++	gen.seed(nodeSeed());
+ }
+ 
+ template<typename S>
+@@ -55,6 +56,7 @@ NodeSwap<S>::NodeSwap(Node* left_, Node* right_,Node* tempUp_ , Consumer<S>* poo
+ 	indexPT = pool_->getIndexPT();
+ 	replicaEstL = new ReplicaEst();
+ 	replicaEstR = new ReplicaEst();
++	gen.seed(nodeSeed());
+ }
+ 
+ template<typename S>

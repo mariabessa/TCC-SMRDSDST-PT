@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light;
+  --ink: #17231f;
+  --muted: #68756f;
+  --line: #d8e1dc;
+  --paper: #f5f7f2;
+  --panel: #ffffff;
+  --accent: #ef6f4e;
+  --setup: #e3b34b;
+  --processing: #3f8f80;
+  --idle: #cbd6d0;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: radial-gradient(circle at 10% 0%, #fffdf5 0, var(--paper) 42%, #e4eee8 100%);
+  color: var(--ink);
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.page { width: min(1280px, calc(100% - 32px)); margin: 32px auto 48px; }
+.toolbar { display: flex; justify-content: space-between; align-items: end; gap: 24px; margin-bottom: 24px; }
+.eyebrow { margin: 0 0 5px; color: var(--accent); font: 700 12px/1.2 Arial, sans-serif; letter-spacing: 2px; text-transform: uppercase; }
+h1 { margin: 0; font-size: clamp(32px, 5vw, 58px); font-weight: 400; letter-spacing: 0; }
+.file-button { background: var(--ink); color: white; cursor: pointer; padding: 12px 18px; border-radius: 4px; font: 700 13px Arial, sans-serif; }
+.file-button.secondary { background: var(--accent); }
+.file-button input { display: none; }
+.file-selector { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; color: var(--muted); font: 12px Arial, sans-serif; }
+.file-selector select { min-width: 280px; border: 1px solid var(--line); background: white; color: var(--ink); padding: 9px 10px; font: 13px Arial, sans-serif; }
+.summary { display: flex; gap: 1px; margin-bottom: 16px; }
+.summary div { background: var(--panel); border: 1px solid var(--line); padding: 14px 22px; min-width: 140px; }
+.summary span { display: block; color: var(--muted); font: 11px Arial, sans-serif; text-transform: uppercase; letter-spacing: 1px; }
+.summary strong { display: block; margin-top: 4px; font: 700 24px Georgia, serif; }
+.chart-panel { min-height: 390px; overflow-x: auto; background: rgba(255,255,255,.82); border: 1px solid var(--line); padding: 18px; }
+#empty-state { color: var(--muted); padding: 120px 24px; text-align: center; font: 15px Arial, sans-serif; }
+#chart svg { display: block; min-width: 760px; }
+.axis text { fill: var(--muted); font: 12px Arial, sans-serif; }
+.axis path, .axis line { stroke: var(--line); }
+.grid line { stroke: #e9efeb; }
+.grid path { display: none; }
+.bar { cursor: pointer; stroke: rgba(23,35,31,.25); stroke-width: 1; }
+.bar:hover, .bar.selected { stroke: var(--ink); stroke-width: 2; }
+.bar.idle { fill: var(--idle); }
+.bar.setup { fill: var(--setup); }
+.bar.processing { fill: var(--processing); }
+.bar-label { fill: white; font: 700 12px Arial, sans-serif; pointer-events: none; }
+.legend { display: flex; gap: 18px; margin-top: 12px; color: var(--muted); font: 12px Arial, sans-serif; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 12px; height: 12px; display: inline-block; border-radius: 2px; }
+.swatch.idle { background: var(--idle); } .swatch.setup { background: var(--setup); } .swatch.processing { background: var(--processing); }
+.tooltip { position: fixed; display: none; pointer-events: none; padding: 10px 12px; background: var(--ink); color: white; border-radius: 3px; font: 12px/1.5 Arial, sans-serif; white-space: pre-line; box-shadow: 0 8px 24px rgba(23,35,31,.18); }
+@media (max-width: 620px) { .toolbar { align-items: start; flex-direction: column; } .summary { overflow-x: auto; } .summary div { min-width: 118px; padding: 12px; } }
+
+.file-selector button { border: 1px solid var(--line); background: white; color: var(--ink); padding: 8px 12px; cursor: pointer; font: 700 14px Arial, sans-serif; }
+.file-selector button:disabled { opacity: .4; cursor: default; }
+.file-selector input[type="search"] { border: 1px solid var(--line); background: white; color: var(--ink); padding: 9px 10px; font: 13px Arial, sans-serif; min-width: 200px; }
+#list-count { color: var(--muted); }
+#status { min-height: 18px; margin: -6px 0 12px; color: var(--muted); font: 12px Arial, sans-serif; }
+#status.error { color: #b3402a; }
+.summary strong { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-selector { flex-wrap: wrap; }
+.fit-label { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; cursor: pointer; }
+#chart svg { max-width: none; }

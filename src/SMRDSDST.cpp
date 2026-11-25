@@ -1,3 +1,4 @@
+#include <sstream>
 #include "SMRDSDST.h"
 #include <algorithm>
 #include <cmath>
@@ -6,10 +7,32 @@
 #include <cassert>
 #include <limits>
 #include <stdexcept>
+#include <atomic>
+#include <cstdlib>
 
 namespace {
 int countRebuild = 0;
 int countConcat = 0;
+
+// Gerador aleatorio unico por thread, criado uma vez. Criar um
+// std::random_device + std::mt19937 a cada chamada custava ~4 us, mais que o
+// resto do passo do PT. Com a variavel de ambiente SEED a execucao fica
+// reproduzivel (cada thread recebe SEED + seu indice de criacao).
+std::mt19937& threadRng() {
+    static std::atomic<unsigned> threadCounter{0};
+    thread_local std::mt19937 generator = [] {
+        const char* seedEnv = std::getenv("SEED");
+        const unsigned index = threadCounter.fetch_add(1);
+        if (seedEnv != nullptr) {
+            return std::mt19937(
+                static_cast<unsigned>(std::strtoul(seedEnv, nullptr, 10)) +
+                index);
+        }
+        std::random_device randomDevice;
+        return std::mt19937(randomDevice());
+    }();
+    return generator;
+}
 }
 
 
@@ -53,6 +76,63 @@ SMRDSDST::SMRDSDST(std::string filename){
 }
 
 solSMRDSDST SMRDSDST::construction() {
+    solSMRDSDST solution = constructionByMode();
+    if (traceEnabled) {
+        recordCandidate(solution, 0);
+    }
+    return solution;
+}
+
+void SMRDSDST::enableConvergenceTrace(int replicas, int mcl) {
+    traceEnabled = true;
+    traceReplicas = std::max(1, replicas);
+    traceMcl = std::max(1, mcl);
+    traceNeighborCalls.store(0);
+    traceBest.store(std::numeric_limits<double>::infinity());
+    traceStart = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(traceMutex);
+    trace.clear();
+}
+
+void SMRDSDST::recordCandidate(const solSMRDSDST& candidate,
+                               long long calls) {
+    double best = traceBest.load();
+    while (candidate.evalSol < best) {
+        if (traceBest.compare_exchange_weak(best, candidate.evalSol)) {
+            const double elapsed =
+                std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - traceStart)
+                    .count();
+            std::lock_guard<std::mutex> lock(traceMutex);
+            trace.push_back({elapsed,
+                             static_cast<double>(calls) /
+                                 (static_cast<double>(traceReplicas) * traceMcl),
+                             calls, candidate.evalSol});
+            return;
+        }
+    }
+}
+
+std::vector<ConvergencePoint> SMRDSDST::convergenceTrace() {
+    std::lock_guard<std::mutex> lock(traceMutex);
+    std::vector<ConvergencePoint> copy = trace;
+    std::sort(copy.begin(), copy.end(),
+              [](const ConvergencePoint& a, const ConvergencePoint& b) {
+                  return a.makespan > b.makespan;
+              });
+    return copy;
+}
+
+long long SMRDSDST::neighborCalls() const {
+    return traceNeighborCalls.load();
+}
+
+double SMRDSDST::estimatedPtl() const {
+    return static_cast<double>(traceNeighborCalls.load()) /
+           (static_cast<double>(traceReplicas) * traceMcl);
+}
+
+solSMRDSDST SMRDSDST::constructionByMode() {
     switch (initialConstructionMode) {
     case InitialConstructionMode::Random:
         return constructionRandom();
@@ -102,10 +182,79 @@ void SMRDSDST::setConstructionMode(const std::string& mode,
     constructionCounter.store(0);
 }
 
+void SMRDSDST::setNeighborMode(const std::string& mode) {
+    if (mode == "guided") {
+        randomNeighborMode = false;
+    } else if (mode == "random") {
+        randomNeighborMode = true;
+    } else {
+        throw std::invalid_argument(
+            "neighbor mode must be guided or random");
+    }
+}
+
+void SMRDSDST::setNeighborCandidates(int count) {
+    if (count < 1) {
+        throw std::invalid_argument("neighbor candidates must be >= 1");
+    }
+    guidedCandidateCount = count;
+}
+
+const std::vector<std::string>& SMRDSDST::neighborOperatorNames() {
+    static const std::vector<std::string> names = {
+        "swap",           "insertion",       "inversion",
+        "swap_guided",    "insertion_guided", "setup_swap",
+        "setup_insertion", "setup_inversion", "setup_lblock"};
+    return names;
+}
+
+void SMRDSDST::setNeighborOperators(const std::string& spec) {
+    const std::vector<std::string>& names = neighborOperatorNames();
+    std::vector<int> enabled;
+    const bool isMask =
+        spec.size() == names.size() &&
+        spec.find_first_not_of("01") == std::string::npos;
+    if (isMask) {
+        for (std::size_t index = 0; index < spec.size(); ++index) {
+            if (spec[index] == '1') {
+                enabled.push_back(static_cast<int>(index));
+            }
+        }
+    } else {
+        std::stringstream stream(spec);
+        std::string token;
+        while (std::getline(stream, token, ',')) {
+            const auto found = std::find(names.begin(), names.end(), token);
+            if (found == names.end()) {
+                throw std::invalid_argument("unknown neighbor operator: " +
+                                            token);
+            }
+            const int index = static_cast<int>(found - names.begin());
+            if (std::find(enabled.begin(), enabled.end(), index) ==
+                enabled.end()) {
+                enabled.push_back(index);
+            }
+        }
+        std::sort(enabled.begin(), enabled.end());
+    }
+    if (enabled.empty()) {
+        throw std::invalid_argument(
+            "at least one neighbor operator must be enabled");
+    }
+    enabledOperators = enabled;
+}
+
+std::string SMRDSDST::enabledOperatorNames() const {
+    std::string text;
+    for (int index : enabledOperators) {
+        text += (text.empty() ? "" : ",") + neighborOperatorNames()[index];
+    }
+    return text;
+}
+
 solSMRDSDST SMRDSDST::constructionRandom() {
     solSMRDSDST solution;
-    std::random_device randomDevice;
-    std::mt19937 generator(randomDevice());
+    std::mt19937& generator = threadRng();
 
     for (int job = 1; job <= numberJobs; ++job) {
         solution.sequence.push_back(job);
@@ -124,8 +273,7 @@ solSMRDSDST SMRDSDST::constructionRandom() {
 solSMRDSDST SMRDSDST::constructionGRASP(double rclPercent) {
     rclPercent = std::clamp(rclPercent, 0.0, 1.0);
 
-    std::random_device randomDevice;
-    std::mt19937 generator(randomDevice());
+    std::mt19937& generator = threadRng();
     std::vector<int> remainingJobs;
     remainingJobs.reserve(numberJobs);
     for (int job = 1; job <= numberJobs; ++job) {
@@ -195,8 +343,7 @@ solSMRDSDST SMRDSDST::constructionBeamSearch(
     width = std::max(1, width);
     beamSize = std::max(1, beamSize);
     gamma = std::max(0.0, gamma);
-    std::random_device randomDevice;
-    std::mt19937 generator(randomDevice());
+    std::mt19937& generator = threadRng();
 
     // calc o completiontime qnd um novo job é anexado
     auto completionTime = [this](const BeamNode& node, int job) {
@@ -273,7 +420,7 @@ solSMRDSDST SMRDSDST::constructionBeamSearch(
                 int lastJob = node.sequence.empty() ? 0 : node.sequence.back();
                 int idle = std::max(0, release[job - 1] - node.completionTime) +
                            setup[lastJob][job - 1];
-                jobsByIdle.emplace_back(idle, job);
+                            jobsByIdle.emplace_back(idle, job);
             }
 
             std::sort(jobsByIdle.begin(), jobsByIdle.end());
@@ -348,7 +495,14 @@ solSMRDSDST SMRDSDST::constructionBeamSearch(
 
 
 solSMRDSDST SMRDSDST::neighbor(solSMRDSDST sol) {
-    return neighborGuided(std::move(sol));
+    solSMRDSDST result =
+        neighborGuided(std::move(sol),
+                       randomNeighborMode ? 1 : guidedCandidateCount);
+    if (traceEnabled) {
+        const long long calls = traceNeighborCalls.fetch_add(1) + 1;
+        recordCandidate(result, calls);
+    }
+    return result;
 }
 
 solSMRDSDST SMRDSDST::neighborGuided(
@@ -357,19 +511,23 @@ solSMRDSDST SMRDSDST::neighborGuided(
         return sol;
     }
 
-    std::random_device randomDevice;
-    std::mt19937 generator(randomDevice());
-    std::uniform_int_distribution<int> moveDistribution(0, 2);
+    std::mt19937& generator = threadRng();
+    std::uniform_int_distribution<std::size_t> moveDistribution(
+        0, enabledOperators.size() - 1);
     const int sequenceSize = static_cast<int>(sol.sequence.size());
 
     solSMRDSDST bestCandidate;
     double bestValue = std::numeric_limits<double>::infinity();
+    // A tabela da avaliacao rapida custa O(n^2) e so compensa quando varios
+    // vizinhos da mesma sequencia sao avaliados (ver
+    // docs/AVALIACAO_AMORTIZADA.md). Com um unico candidato, avalia por completo.
+    const bool useFastEvaluation = candidateCount >= fastEvaluationMinCandidates;
 
     for (int candidateIndex = 0; candidateIndex < candidateCount;
          ++candidateIndex) {
         solSMRDSDST candidate = sol;
         double candidateValue;
-        const int moveType = moveDistribution(generator);
+        const int moveType = enabledOperators[moveDistribution(generator)];
 
         if (moveType == 0) {
             std::uniform_int_distribution<int> positionDistribution(
@@ -379,8 +537,11 @@ solSMRDSDST SMRDSDST::neighborGuided(
             while (first == second) {
                 second = positionDistribution(generator);
             }
-            candidateValue = evaluateSwap(sol, first, second);
+            candidateValue = useFastEvaluation ? evaluateSwap(sol, first, second) : 0.0;
             std::swap(candidate.sequence[first], candidate.sequence[second]);
+            if (!useFastEvaluation) {
+                candidateValue = evaluateSequence(candidate.sequence);
+            }
         } else if (moveType == 1) {
             std::uniform_int_distribution<int> startDistribution(
                 0, sequenceSize - 1);
@@ -392,8 +553,9 @@ solSMRDSDST SMRDSDST::neighborGuided(
                 0, sequenceSize - blockSize);
             const int insertionPosition = insertionDistribution(generator);
 
-            candidateValue = evaluateInsertion(
-                sol, blockStart, blockSize, insertionPosition);
+            candidateValue = useFastEvaluation
+                ? evaluateInsertion(sol, blockStart, blockSize, insertionPosition)
+                : 0.0;
             std::vector<int> block(
                 candidate.sequence.begin() + blockStart,
                 candidate.sequence.begin() + blockStart + blockSize);
@@ -403,7 +565,10 @@ solSMRDSDST SMRDSDST::neighborGuided(
             candidate.sequence.insert(
                 candidate.sequence.begin() + insertionPosition,
                 block.begin(), block.end());
-        } else {
+            if (!useFastEvaluation) {
+                candidateValue = evaluateSequence(candidate.sequence);
+            }
+        } else if (moveType == 2) {
             std::uniform_int_distribution<int> positionDistribution(
                 0, sequenceSize - 1);
             int first = positionDistribution(generator);
@@ -412,9 +577,34 @@ solSMRDSDST SMRDSDST::neighborGuided(
                 std::swap(first, last);
             }
 
-            candidateValue = evaluateInversion(sol, first, last);
+            candidateValue = useFastEvaluation
+                ? evaluateInversion(sol, first, last) : 0.0;
             std::reverse(candidate.sequence.begin() + first,
                          candidate.sequence.begin() + last + 1);
+            if (!useFastEvaluation) {
+                candidateValue = evaluateSequence(candidate.sequence);
+            }
+        } else if (moveType == 3) {
+            candidate = neighborSwapGuided(std::move(candidate));
+            candidateValue = evaluate(candidate);
+        } else if (moveType == 4) {
+            candidate = neighborInsertionGuided(std::move(candidate));
+            candidateValue = evaluate(candidate);
+        } else if (moveType == 5) {
+            candidate = neighborSetupSwapGuided(std::move(candidate));
+            candidateValue = evaluate(candidate);
+        } else if (moveType == 6) {
+            candidate = neighborSetupInsertionGuided(std::move(candidate));
+            candidateValue = evaluate(candidate);
+        } else if (moveType == 7) {
+            candidate = neighborSetupInversionGuided(std::move(candidate));
+            candidateValue = evaluate(candidate);
+        } else {
+            std::uniform_int_distribution<int> blockSizeDistribution(
+                1, sequenceSize);
+            candidate = neighborSetupLBlockInsertionGuided(
+                std::move(candidate), blockSizeDistribution(generator));
+            candidateValue = evaluate(candidate);
         }
 
         if (candidateValue < bestValue) {
@@ -427,11 +617,43 @@ solSMRDSDST SMRDSDST::neighborGuided(
     return bestCandidate;
 }
 
+int SMRDSDST::largestSetupPosition(
+    const std::vector<int>& sequence) const {
+    if (sequence.empty()) {
+        return -1;
+    }
+
+    std::vector<std::pair<int, int>> setupPositions;
+    setupPositions.reserve(sequence.size());
+    int previousJob = 0;
+
+    for (int position = 0; position < static_cast<int>(sequence.size());
+         ++position) {
+        const int job = sequence[position];
+        const int setupTime = setup[previousJob][job - 1];
+        setupPositions.emplace_back(setupTime, position);
+        previousJob = job;
+    }
+
+    std::sort(setupPositions.begin(), setupPositions.end(),
+              [](const auto& left, const auto& right) {
+                  return left.first > right.first;
+              });
+
+    const int candidateCount = std::min(
+        static_cast<int>(setupPositions.size()),
+        std::max(2, static_cast<int>(std::ceil(
+                           0.2 * setupPositions.size()))));
+    std::mt19937& generator = threadRng();
+    std::uniform_int_distribution<int> distribution(
+        0, candidateCount - 1);
+    return setupPositions[distribution(generator)].second;
+}
+
 // troca as pos de dois jobs quaisquer dentro da sequência
 solSMRDSDST SMRDSDST::neighborSwap(solSMRDSDST sol) {
     solSMRDSDST neighbor = sol;
-    std::random_device randomDevice;
-    std::mt19937 generator(randomDevice());
+    std::mt19937& generator = threadRng();
     std::uniform_int_distribution<int> distribution(0, numberJobs - 1);
 
     int first;
@@ -445,6 +667,211 @@ solSMRDSDST SMRDSDST::neighborSwap(solSMRDSDST sol) {
     return neighbor;
 }
 
+solSMRDSDST SMRDSDST::neighborSwapGuided(solSMRDSDST sol) {
+    if (sol.sequence.size() < 2) {
+        return sol;
+    }
+
+    int currentTime = 0;
+    int previousJob = 0;
+    int idlePosition = -1;
+    int idleStart = 0;
+
+    for (int position = 0;
+         position < static_cast<int>(sol.sequence.size()); ++position) {
+        const int job = sol.sequence[position];
+        const int startTime = std::max(currentTime, release[job - 1]);
+        const int idle = startTime - currentTime;
+        if (idle > 0) {
+            idlePosition = position;
+            idleStart = currentTime;
+        }
+
+        currentTime = startTime + setup[previousJob][job - 1] +
+                      processing[job - 1];
+        previousJob = job;
+    }
+
+    if (idlePosition < 0 || idlePosition ==
+        static_cast<int>(sol.sequence.size()) - 1) {
+        return sol;
+    }
+
+    std::vector<int> candidates;
+    for (int position = idlePosition + 1;
+         position < static_cast<int>(sol.sequence.size()); ++position) {
+        const int job = sol.sequence[position];
+        if (release[job - 1] <= idleStart) {
+            candidates.push_back(position);
+        }
+    }
+
+    if (candidates.empty()) {
+        return sol;
+    }
+
+    std::mt19937& generator = threadRng();
+    std::uniform_int_distribution<int> distribution(
+        0, static_cast<int>(candidates.size()) - 1);
+    std::swap(sol.sequence[idlePosition],
+              sol.sequence[candidates[distribution(generator)]]);
+    return sol;
+}
+
+solSMRDSDST SMRDSDST::neighborInsertionGuided(solSMRDSDST sol) {
+    if (sol.sequence.size() < 2) {
+        return sol;
+    }
+
+    int currentTime = 0;
+    int previousJob = 0;
+    int idlePosition = -1;
+    int idleStart = 0;
+
+    for (int position = 0;
+         position < static_cast<int>(sol.sequence.size()); ++position) {
+        const int job = sol.sequence[position];
+        const int startTime = std::max(currentTime, release[job - 1]);
+        const int idle = startTime - currentTime;
+        if (idle > 0) {
+            idlePosition = position;
+            idleStart = currentTime;
+        }
+
+        currentTime = startTime + setup[previousJob][job - 1] +
+                      processing[job - 1];
+        previousJob = job;
+    }
+
+    if (idlePosition < 0 || idlePosition ==
+        static_cast<int>(sol.sequence.size()) - 1) {
+        return sol;
+    }
+
+    std::vector<int> candidates;
+    for (int position = idlePosition + 1;
+         position < static_cast<int>(sol.sequence.size()); ++position) {
+        const int job = sol.sequence[position];
+        if (release[job - 1] <= idleStart) {
+            candidates.push_back(position);
+        }
+    }
+
+    if (candidates.empty()) {
+        return sol;
+    }
+
+    std::mt19937& generator = threadRng();
+    std::uniform_int_distribution<int> distribution(
+        0, static_cast<int>(candidates.size()) - 1);
+    const int selectedPosition = candidates[distribution(generator)];
+    const int selectedJob = sol.sequence[selectedPosition];
+
+    sol.sequence.erase(sol.sequence.begin() + selectedPosition);
+    sol.sequence.insert(sol.sequence.begin() + idlePosition, selectedJob);
+    return sol;
+}
+
+solSMRDSDST SMRDSDST::neighborSetupSwapGuided(solSMRDSDST sol) {
+    if (sol.sequence.size() < 2) {
+        return sol;
+    }
+
+    const int setupPosition = largestSetupPosition(sol.sequence);
+    std::mt19937& generator = threadRng();
+    std::uniform_int_distribution<int> positionDistribution(
+        0, static_cast<int>(sol.sequence.size()) - 2);
+    int otherPosition = positionDistribution(generator);
+    if (otherPosition >= setupPosition) {
+        ++otherPosition;
+    }
+
+    std::swap(sol.sequence[setupPosition], sol.sequence[otherPosition]);
+    return sol;
+}
+
+solSMRDSDST SMRDSDST::neighborSetupInsertionGuided(solSMRDSDST sol) {
+    if (sol.sequence.size() < 2) {
+        return sol;
+    }
+
+    const int setupPosition = largestSetupPosition(sol.sequence);
+    std::mt19937& generator = threadRng();
+    std::uniform_int_distribution<int> positionDistribution(
+        0, static_cast<int>(sol.sequence.size()) - 2);
+    int selectedPosition = positionDistribution(generator);
+    if (selectedPosition >= setupPosition) {
+        ++selectedPosition;
+    }
+
+    const int selectedJob = sol.sequence[selectedPosition];
+    sol.sequence.erase(sol.sequence.begin() + selectedPosition);
+    const int insertionPosition = setupPosition -
+        (selectedPosition < setupPosition ? 1 : 0);
+    sol.sequence.insert(sol.sequence.begin() + insertionPosition, selectedJob);
+    return sol;
+}
+
+solSMRDSDST SMRDSDST::neighborSetupInversionGuided(solSMRDSDST sol) {
+    if (sol.sequence.size() < 2) {
+        return sol;
+    }
+
+    const int setupPosition = largestSetupPosition(sol.sequence);
+    std::mt19937& generator = threadRng();
+    std::uniform_int_distribution<int> positionDistribution(
+        0, static_cast<int>(sol.sequence.size()) - 2);
+    int otherPosition = positionDistribution(generator);
+    if (otherPosition >= setupPosition) {
+        ++otherPosition;
+    }
+
+    const int first = std::min(setupPosition, otherPosition);
+    const int last = std::max(setupPosition, otherPosition);
+    std::reverse(sol.sequence.begin() + first,
+                 sol.sequence.begin() + last + 1);
+    return sol;
+}
+
+solSMRDSDST SMRDSDST::neighborSetupLBlockInsertionGuided(
+    solSMRDSDST sol, int blockSize) {
+    const int sequenceSize = static_cast<int>(sol.sequence.size());
+    if (sequenceSize < 2 || blockSize <= 0 || blockSize > sequenceSize) {
+        return sol;
+    }
+
+    const int setupPosition = largestSetupPosition(sol.sequence);
+    const int minimumStart = std::max(0, setupPosition - blockSize + 1);
+    const int maximumStart = std::min(setupPosition, sequenceSize - blockSize);
+    std::mt19937& generator = threadRng();
+    std::uniform_int_distribution<int> startDistribution(
+        minimumStart, maximumStart);
+    const int blockStart = startDistribution(generator);
+
+    std::vector<int> insertionPositions;
+    for (int position = 0; position <= sequenceSize - blockSize; ++position) {
+        if (position != blockStart) {
+            insertionPositions.push_back(position);
+        }
+    }
+    if (insertionPositions.empty()) {
+        return sol;
+    }
+
+    std::uniform_int_distribution<int> insertionDistribution(
+        0, static_cast<int>(insertionPositions.size()) - 1);
+    const int insertionPosition =
+        insertionPositions[insertionDistribution(generator)];
+    std::vector<int> block(
+        sol.sequence.begin() + blockStart,
+        sol.sequence.begin() + blockStart + blockSize);
+    sol.sequence.erase(sol.sequence.begin() + blockStart,
+                       sol.sequence.begin() + blockStart + blockSize);
+    sol.sequence.insert(sol.sequence.begin() + insertionPosition,
+                        block.begin(), block.end());
+    return sol;
+}
+
 // ref anand
 // a block of 𝑙 adjacent jobs is removed from its current position and reinserted in another position of the sequence
 solSMRDSDST SMRDSDST::neighborLBlockInsertion(solSMRDSDST sol, int blockSize) {
@@ -454,8 +881,7 @@ solSMRDSDST SMRDSDST::neighborLBlockInsertion(solSMRDSDST sol, int blockSize) {
         return neighbor;
     }
 
-    std::random_device randomDevice;
-    std::mt19937 generator(randomDevice());
+    std::mt19937& generator = threadRng();
     std::uniform_int_distribution<int> startDistribution(0, numberJobs - blockSize);
     int blockStart = startDistribution(generator);
 
@@ -478,8 +904,7 @@ solSMRDSDST SMRDSDST::neighborLBlockInsertion(solSMRDSDST sol, int blockSize) {
 
 solSMRDSDST SMRDSDST::neighborInversion(solSMRDSDST sol) {
     solSMRDSDST neighbor = sol;
-    std::random_device randomDevice;
-    std::mt19937 generator(randomDevice());
+    std::mt19937& generator = threadRng();
     std::uniform_int_distribution<int> distribution(0, numberJobs - 1);
 
     int first = distribution(generator);
@@ -542,6 +967,142 @@ SwapValidationStats SMRDSDST::validateSwapNeighborhood(
     }
 
     return {countRebuild, countConcat, neighbors};
+}
+
+SolutionValidationReport SMRDSDST::validateSolution(
+    const solSMRDSDST& solution) const {
+    SolutionValidationReport report;
+    report.storedMakespan = solution.evalSol;
+
+    std::vector<int> occurrences(numberJobs + 1, 0);
+    for (int job : solution.sequence) {
+        if (job < 1 || job > numberJobs) {
+            report.errors.push_back("sequence contains an invalid job id: " +
+                                   std::to_string(job));
+        } else {
+            ++occurrences[job];
+        }
+    }
+
+    if (static_cast<int>(solution.sequence.size()) != numberJobs) {
+        report.errors.push_back("sequence size is different from numberJobs");
+    }
+    for (int job = 1; job <= numberJobs; ++job) {
+        if (occurrences[job] == 0) {
+            report.errors.push_back("job is missing from sequence: " +
+                                   std::to_string(job));
+        } else if (occurrences[job] > 1) {
+            report.errors.push_back("job appears more than once: " +
+                                   std::to_string(job));
+        }
+    }
+    report.permutationValid = report.errors.empty();
+
+    int currentTime = 0;
+    int previousJob = 0;
+    bool releaseValid = true;
+    bool setupsValid = true;
+    for (std::size_t position = 0; position < solution.sequence.size();
+         ++position) {
+        const int job = solution.sequence[position];
+        if (job < 1 || job > numberJobs) {
+            releaseValid = false;
+            setupsValid = false;
+            continue;
+        }
+
+        if (previousJob < 0 || previousJob > numberJobs ||
+            static_cast<int>(setup.size()) <= previousJob ||
+            static_cast<int>(setup[previousJob].size()) < job) {
+            setupsValid = false;
+            report.errors.push_back("setup matrix access is invalid for " +
+                                   std::to_string(previousJob) + " -> " +
+                                   std::to_string(job));
+            continue;
+        }
+
+        const int setupStart = std::max(currentTime, release[job - 1]);
+        if (setupStart < release[job - 1]) {
+            releaseValid = false;
+            report.errors.push_back("job starts before release date: " +
+                                   std::to_string(job));
+        }
+
+        const int setupTime = setup[previousJob][job - 1];
+        const int processingStart = setupStart + setupTime;
+        currentTime = processingStart + processing[job - 1];
+        previousJob = job;
+    }
+
+    report.releaseDatesValid = releaseValid;
+    report.setupsValid = setupsValid;
+    report.linearMakespan = static_cast<double>(currentTime);
+    report.makespanValid = report.linearMakespan == report.storedMakespan;
+    if (!report.makespanValid) {
+        report.errors.push_back("stored evalSol differs from linear makespan");
+    }
+    report.valid = report.permutationValid && report.releaseDatesValid &&
+                   report.setupsValid && report.makespanValid;
+    return report;
+}
+
+void SMRDSDST::writeGanttJson(const solSMRDSDST& solution,
+                              std::ostream& output,
+                              const std::string& label) const {
+    output << "{\n";
+    if (!label.empty()) {
+        output << "  \"instance\": \"";
+        for (const char character : label) {
+            if (character == '"' || character == '\\') {
+                output << '\\';
+            }
+            output << character;
+        }
+        output << "\",\n";
+    }
+    output << "  \"makespan\": " << evaluateSequence(solution.sequence)
+           << ",\n  \"sequence\": [";
+    for (std::size_t index = 0; index < solution.sequence.size(); ++index) {
+        if (index > 0) {
+            output << ", ";
+        }
+        output << solution.sequence[index];
+    }
+    output << "],\n  \"jobs\": [\n";
+
+    int currentTime = 0;
+    int previousJob = 0;
+    for (std::size_t position = 0; position < solution.sequence.size();
+         ++position) {
+        const int job = solution.sequence[position];
+        const int setupTime = setup[previousJob][job - 1];
+        const int startTime = std::max(currentTime, release[job - 1]);
+        const int idleStart = currentTime;
+        const int setupStart = startTime;
+        const int setupEnd = setupStart + setupTime;
+        const int processingStart = setupEnd;
+        const int endTime = processingStart + processing[job - 1];
+
+        output << "    {\n"
+               << "      \"position\": " << position << ",\n"
+               << "      \"job\": " << job << ",\n"
+               << "      \"release\": " << release[job - 1] << ",\n"
+               << "      \"idleStart\": " << idleStart << ",\n"
+               << "      \"idleEnd\": " << setupStart << ",\n"
+               << "      \"setupStart\": " << setupStart << ",\n"
+               << "      \"setupEnd\": " << setupEnd << ",\n"
+               << "      \"processingStart\": " << processingStart << ",\n"
+               << "      \"end\": " << endTime << ",\n"
+               << "      \"setup\": " << setupTime << ",\n"
+               << "      \"processing\": " << processing[job - 1] << "\n"
+               << "    }" << (position + 1 == solution.sequence.size()
+                                  ? "\n" : ",\n");
+
+        currentTime = endTime;
+        previousJob = job;
+    }
+
+    output << "  ]\n}\n";
 }
 
 // [3, 4, 11, 20, 7, 10, 13, 1, 21, 9, 8, 19, 17, 16, 14, 5, 25, 6, 22, 15, 24, 12, 23, 18, 2]

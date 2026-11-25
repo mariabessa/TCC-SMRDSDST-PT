@@ -14,10 +14,6 @@ namespace {
 int countRebuild = 0;
 int countConcat = 0;
 
-// Gerador aleatorio unico por thread, criado uma vez. Criar um
-// std::random_device + std::mt19937 a cada chamada custava ~4 us, mais que o
-// resto do passo do PT. Com a variavel de ambiente SEED a execucao fica
-// reproduzivel (cada thread recebe SEED + seu indice de criacao).
 std::mt19937& threadRng() {
     static std::atomic<unsigned> threadCounter{0};
     thread_local std::mt19937 generator = [] {
@@ -34,7 +30,6 @@ std::mt19937& threadRng() {
     return generator;
 }
 }
-
 
 SMRDSDST::SMRDSDST(std::string filename){	  
 	
@@ -202,9 +197,10 @@ void SMRDSDST::setNeighborCandidates(int count) {
 
 const std::vector<std::string>& SMRDSDST::neighborOperatorNames() {
     static const std::vector<std::string> names = {
-        "swap",           "insertion",       "inversion",
-        "swap_guided",    "insertion_guided", "setup_swap",
-        "setup_insertion", "setup_inversion", "setup_lblock"};
+        "swap",            "insertion",        "lblock_insertion",
+        "inversion",       "swap_guided",      "insertion_guided",
+        "setup_swap",      "setup_insertion",  "setup_inversion",
+        "setup_lblock"};
     return names;
 }
 
@@ -493,7 +489,6 @@ solSMRDSDST SMRDSDST::constructionBeamSearch(
     return solution;
 }
 
-
 solSMRDSDST SMRDSDST::neighbor(solSMRDSDST sol) {
     solSMRDSDST result =
         neighborGuided(std::move(sol),
@@ -507,7 +502,7 @@ solSMRDSDST SMRDSDST::neighbor(solSMRDSDST sol) {
 
 solSMRDSDST SMRDSDST::neighborGuided(
     solSMRDSDST sol, int candidateCount) {
-    if (sol.sequence.size() < 2 || candidateCount <= 0) {
+    if (sol.sequence.size() < 3 || candidateCount <= 0) {
         return sol;
     }
 
@@ -518,9 +513,6 @@ solSMRDSDST SMRDSDST::neighborGuided(
 
     solSMRDSDST bestCandidate;
     double bestValue = std::numeric_limits<double>::infinity();
-    // A tabela da avaliacao rapida custa O(n^2) e so compensa quando varios
-    // vizinhos da mesma sequencia sao avaliados (ver
-    // docs/AVALIACAO_AMORTIZADA.md). Com um unico candidato, avalia por completo.
     const bool useFastEvaluation = candidateCount >= fastEvaluationMinCandidates;
 
     for (int candidateIndex = 0; candidateIndex < candidateCount;
@@ -543,15 +535,37 @@ solSMRDSDST SMRDSDST::neighborGuided(
                 candidateValue = evaluateSequence(candidate.sequence);
             }
         } else if (moveType == 1) {
-            std::uniform_int_distribution<int> startDistribution(
+            std::uniform_int_distribution<int> positionDistribution(
                 0, sequenceSize - 1);
+            const int origin = positionDistribution(generator);
+            int destination = positionDistribution(generator);
+            while (destination == origin) {
+                destination = positionDistribution(generator);
+            }
+
+            candidateValue = useFastEvaluation
+                ? evaluateInsertion(sol, origin, 1, destination)
+                : 0.0;
+            const int job = candidate.sequence[origin];
+            candidate.sequence.erase(candidate.sequence.begin() + origin);
+            candidate.sequence.insert(
+                candidate.sequence.begin() + destination, job);
+            if (!useFastEvaluation) {
+                candidateValue = evaluateSequence(candidate.sequence);
+            }
+        } else if (moveType == 2) {
+            std::uniform_int_distribution<int> startDistribution(
+                0, sequenceSize - 2);
             const int blockStart = startDistribution(generator);
             std::uniform_int_distribution<int> sizeDistribution(
-                1, sequenceSize - blockStart);
+                2, std::min(sequenceSize - blockStart, sequenceSize - 1));
             const int blockSize = sizeDistribution(generator);
             std::uniform_int_distribution<int> insertionDistribution(
-                0, sequenceSize - blockSize);
-            const int insertionPosition = insertionDistribution(generator);
+                0, sequenceSize - blockSize - 1);
+            int insertionPosition = insertionDistribution(generator);
+            if (insertionPosition >= blockStart) {
+                ++insertionPosition;
+            }
 
             candidateValue = useFastEvaluation
                 ? evaluateInsertion(sol, blockStart, blockSize, insertionPosition)
@@ -568,7 +582,7 @@ solSMRDSDST SMRDSDST::neighborGuided(
             if (!useFastEvaluation) {
                 candidateValue = evaluateSequence(candidate.sequence);
             }
-        } else if (moveType == 2) {
+        } else if (moveType == 3) {
             std::uniform_int_distribution<int> positionDistribution(
                 0, sequenceSize - 1);
             int first = positionDistribution(generator);
@@ -584,24 +598,24 @@ solSMRDSDST SMRDSDST::neighborGuided(
             if (!useFastEvaluation) {
                 candidateValue = evaluateSequence(candidate.sequence);
             }
-        } else if (moveType == 3) {
+        } else if (moveType == 4) {
             candidate = neighborSwapGuided(std::move(candidate));
             candidateValue = evaluate(candidate);
-        } else if (moveType == 4) {
+        } else if (moveType == 5) {
             candidate = neighborInsertionGuided(std::move(candidate));
             candidateValue = evaluate(candidate);
-        } else if (moveType == 5) {
+        } else if (moveType == 6) {
             candidate = neighborSetupSwapGuided(std::move(candidate));
             candidateValue = evaluate(candidate);
-        } else if (moveType == 6) {
+        } else if (moveType == 7) {
             candidate = neighborSetupInsertionGuided(std::move(candidate));
             candidateValue = evaluate(candidate);
-        } else if (moveType == 7) {
+        } else if (moveType == 8) {
             candidate = neighborSetupInversionGuided(std::move(candidate));
             candidateValue = evaluate(candidate);
         } else {
             std::uniform_int_distribution<int> blockSizeDistribution(
-                1, sequenceSize);
+                2, sequenceSize - 1);
             candidate = neighborSetupLBlockInsertionGuided(
                 std::move(candidate), blockSizeDistribution(generator));
             candidateValue = evaluate(candidate);

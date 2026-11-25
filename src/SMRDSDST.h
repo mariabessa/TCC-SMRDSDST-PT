@@ -10,19 +10,15 @@
 #include <vector>
 #include <limits>
 
-
-
 #include "Problem.h"
 //Single Machine Scheduling with Release Dates and Sequence-Dependent Setup Times
 struct solSMRDSDST : public solution {
     std::vector<int> sequence;
 };
 
-// Ponto da curva de convergencia: registrado sempre que a melhor solucao
-// global do PT melhora.
 struct ConvergencePoint {
     double timeMs;
-    double ptl;          // PTL estimado: chamadas de neighbor / (replicas * MCL)
+    double ptl;
     long long neighborCalls;
     double makespan;
 };
@@ -67,16 +63,12 @@ private:
     double initialBeamGamma = 0.01;
     bool randomNeighborMode = false;
     int guidedCandidateCount = 12;
-    // Operadores de vizinhanca ligados (indices em kNeighborOperatorNames);
-    // o PT sorteia uniformemente entre eles.
-    std::vector<int> enabledOperators{0, 1, 2, 3, 4, 5, 6, 7, 8};
-    // Numero minimo de candidatos por passo para usar a avaliacao rapida.
+    std::vector<int> enabledOperators{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
     int fastEvaluationMinCandidates = 2;
     std::vector<int> release;
     std::vector<int> processing;
     std::vector<std::vector<int>> setup;
 
-    // Rastreamento de convergencia (desligado por padrao)
     bool traceEnabled = false;
     int traceReplicas = 1;
     int traceMcl = 1;
@@ -111,9 +103,6 @@ public:
                              double randomPercent = 0.3);
     void setNeighborMode(const std::string& mode);
     void setNeighborCandidates(int count);
-    // Liga/desliga operadores: lista de nomes separados por virgula
-    // (ex.: "swap,inversion") ou mascara de 9 caracteres 0/1 (ex.:
-    // "101000110"). Pelo menos um deve ficar ligado.
     void setNeighborOperators(const std::string& spec);
     static const std::vector<std::string>& neighborOperatorNames();
     std::string enabledOperatorNames() const;
@@ -142,7 +131,6 @@ public:
         const solSMRDSDST& solution) const;
     SolutionValidationReport validateSolution(
         const solSMRDSDST& solution) const;
-    // label (opcional): nome da instancia/origem, gravado em "instance" no JSON
     void writeGanttJson(const solSMRDSDST& solution, std::ostream& output,
                         const std::string& label = "") const;
     double evaluate(solSMRDSDST sol) override;

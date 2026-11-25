@@ -10,33 +10,20 @@
 
 #include "Problem.h"
 
-// Warm start para definir a temperatura maxima (Tmax) do PT.
-//
-// A pt-api aceita uma piora delta > 0 com probabilidade exp(-delta / T).
-// O warm start faz um passeio aleatorio (todo vizinho e aceito) usando os
-// mesmos construction() e neighbor() do PT, guarda as pioras observadas e
-// escolhe Tmax de forma que a probabilidade media de aceitar essas pioras
-// seja igual a acceptanceProbability (por exemplo 0,9):
-//
-//     (1 / |D+|) * soma_{delta em D+} exp(-delta / Tmax) = p
-//
-// A equacao e resolvida por bissecao, pois o lado esquerdo cresce com T.
-// Tambem e informada a aproximacao classica Tmax = -media(D+) / ln(p).
-
 struct WarmStartResult {
     double acceptanceProbability = 0.0;
-    double tMax = 0.0;            // resolve a media de exp(-delta/T) = p
-    double tMaxMeanDelta = 0.0;   // -media(delta+) / ln(p)
-    int samples = 0;              // vizinhos avaliados
-    int worseningMoves = 0;       // vizinhos com delta > 0
-    int improvingMoves = 0;       // vizinhos com delta < 0
-    int neutralMoves = 0;         // vizinhos com delta = 0
+    double tMax = 0.0;
+    double tMaxMeanDelta = 0.0;
+    int samples = 0;
+    int worseningMoves = 0;
+    int improvingMoves = 0;
+    int neutralMoves = 0;
     double meanPositiveDelta = 0.0;
     double minPositiveDelta = 0.0;
     double maxPositiveDelta = 0.0;
     double initialEval = 0.0;
     double bestEval = 0.0;
-    double achievedAcceptance = 0.0; // media de exp(-delta/tMax) nas pioras
+    double achievedAcceptance = 0.0;
 };
 
 inline double meanAcceptance(const std::vector<double>& deltas,
@@ -48,7 +35,6 @@ inline double meanAcceptance(const std::vector<double>& deltas,
     return sum / static_cast<double>(deltas.size());
 }
 
-// Encontra T tal que meanAcceptance(deltas, T) = probability.
 inline double solveTemperature(const std::vector<double>& deltas,
                                double probability) {
     double low = 1e-12;
@@ -71,8 +57,6 @@ inline double solveTemperature(const std::vector<double>& deltas,
     return high;
 }
 
-// Passeio aleatorio (todo vizinho e aceito) que devolve as pioras (delta > 0)
-// observadas e preenche as contagens em result.
 template <typename S>
 std::vector<double> sampleWorseningDeltas(Problem<S>* problem, int samples,
                                           WarmStartResult& result,
@@ -109,20 +93,18 @@ std::vector<double> sampleWorseningDeltas(Problem<S>* problem, int samples,
         }
 
         result.bestEval = std::min(result.bestEval, neighbor.evalSol);
-        current = neighbor; // passeio aleatorio: temperatura infinita
+        current = neighbor;
     }
 
     result.worseningMoves = static_cast<int>(positiveDeltas.size());
     return positiveDeltas;
 }
 
-// Preenche Tmax e as estatisticas a partir das pioras amostradas.
 inline void summarizeDeltas(const std::vector<double>& positiveDeltas,
                             double acceptanceProbability,
                             WarmStartResult& result) {
     result.acceptanceProbability = acceptanceProbability;
     if (positiveDeltas.empty()) {
-        // Nenhuma piora observada: qualquer T > 0 aceita tudo.
         result.tMax = 1.0;
         result.tMaxMeanDelta = 1.0;
         result.achievedAcceptance = 1.0;
@@ -157,10 +139,6 @@ WarmStartResult warmStart(Problem<S>* problem, double acceptanceProbability,
     return result;
 }
 
-// Variante "descida": so anda quando o vizinho melhora ou empata; quando
-// piora, guarda o delta e NAO anda. Mede as pioras a partir de solucoes boas
-// (barreiras entre otimos locais). A cada samples/restarts passos recomeca de
-// uma nova construcao, para nao depender de um unico otimo local.
 template <typename S>
 std::vector<double> sampleDescentDeltas(Problem<S>* problem, int samples,
                                         WarmStartResult& result,
@@ -190,7 +168,7 @@ std::vector<double> sampleDescentDeltas(Problem<S>* problem, int samples,
         const double delta = neighbor.evalSol - current.evalSol;
 
         if (delta > 0.0) {
-            positiveDeltas.push_back(delta); // so guarda, nao aceita
+            positiveDeltas.push_back(delta);
         } else {
             if (delta < 0.0) {
                 ++result.improvingMoves;

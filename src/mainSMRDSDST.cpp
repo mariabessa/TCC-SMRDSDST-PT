@@ -154,8 +154,6 @@ int main(int argc, char* argv[]) {
     }
 
     if (constructionMode == "gantt-solution") {
-        // JSON do visualizador para uma sequencia dada (ex.: resultado do PT
-        // ou solucao do Anand). Escreve o JSON em stdout.
         solSMRDSDST solution;
         for (int argument = 3; argument < argc; ++argument) {
             solution.sequence.push_back(std::atoi(argv[argument]));
@@ -252,9 +250,6 @@ int main(int argc, char* argv[]) {
                                     ptBeamWidth, ptBeamSize, ptBeamGamma,
                                     ptRandomPercent);
 
-        // TIME_LIMIT (segundos): para o PT por tempo, mesmo que o PTL nao
-        // tenha acabado. CONVERGENCE_CSV: grava cada melhoria da melhor
-        // solucao (tempo, PTL estimado, makespan).
         const char* timeLimitEnv = std::getenv("TIME_LIMIT");
         const int timeLimit = timeLimitEnv != nullptr ? std::atoi(timeLimitEnv) : 0;
         const char* convergenceEnv = std::getenv("CONVERGENCE_CSV");
@@ -262,9 +257,6 @@ int main(int argc, char* argv[]) {
             convergenceEnv != nullptr ? convergenceEnv : "";
         problem.enableConvergenceTrace(replicas, mcl);
 
-        // TMAX_MODE=descent|walk: calcula o Tmax desta instancia com warm
-        // start (probabilidade TMAX_PROB, padrao 0.9; amostras TMAX_SAMPLES,
-        // padrao 10000) em vez de usar TEMP_MAX. O tempo entra no time_ms.
         ExecTime totalTime;
         const char* tmaxModeEnv = std::getenv("TMAX_MODE");
         const std::string tmaxMode = tmaxModeEnv != nullptr ? tmaxModeEnv : "";
@@ -279,7 +271,7 @@ int main(int argc, char* argv[]) {
                     ? warmStartDescent(&problem, prob, samples)
                     : warmStart(&problem, prob, samples);
             tempMax = static_cast<float>(ws.tMax);
-            problem.enableConvergenceTrace(replicas, mcl); // zera o rastro
+            problem.enableConvergenceTrace(replicas, mcl);
         }
 
         PT<solSMRDSDST> algorithm(tempMin, tempMax, replicas, mcl, ptl,

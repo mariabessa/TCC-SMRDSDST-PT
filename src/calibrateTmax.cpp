@@ -1,22 +1,3 @@
-// Calibra um Tmax fixo para todas as instancias a partir de varias execucoes
-// do warm start.
-//
-// Uso:
-//   build/calibrateTmax [DIR_INSTANCIAS] [RUNS=1000] [PROB=0.9]
-//                       [SAMPLES=10000] [SEED=42] [CSV_SAIDA]
-//
-// 1. Sorteia (com SEED) RUNS instancias distintas do diretorio para calibrar;
-//    as restantes ficam para validacao.
-// 2. Em cada instancia de calibracao roda o warm start (passeio aleatorio de
-//    SAMPLES vizinhos) e guarda as pioras observadas.
-// 3. O Tmax fixo e o T que faz a media, entre as execucoes, da aceitacao media
-//    de pioras ser PROB (cada instancia tem o mesmo peso):
-//        (1/R) * soma_r [ (1/|D_r|) * soma_{d em D_r} exp(-d/T) ] = PROB
-// 4. Roda o warm start de novo nas instancias de validacao e mede a
-//    aceitacao que o Tmax fixo produz nelas.
-//
-// A vizinhanca segue NEIGHBOR_MODE (padrao random, igual ao baseline).
-
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -152,7 +133,6 @@ int main(int argc, char* argv[]) {
     std::vector<std::vector<double>> calibrationDeltas;
     std::vector<double> ownTmaxCalibration;
 
-    // Calibracao
     for (std::size_t index = 0; index < calibrationCount; ++index) {
         const std::string& path = instances[index];
         WarmStartResult result;
@@ -187,7 +167,6 @@ int main(int argc, char* argv[]) {
             deltas.empty() ? 1.0 : meanAcceptance(deltas, fixedTmax);
     }
 
-    // Validacao nas instancias que nao foram sorteadas
     for (std::size_t index = calibrationCount; index < instances.size();
          ++index) {
         const std::string& path = instances[index];
@@ -210,7 +189,6 @@ int main(int argc, char* argv[]) {
         records.push_back(record);
     }
 
-    // CSV por instancia
     fs::create_directories(fs::path(outputCsv).parent_path());
     std::ofstream csv(outputCsv);
     csv << "instance,group,jobs,set,own_tmax,acceptance_at_fixed_tmax,"
@@ -224,7 +202,6 @@ int main(int argc, char* argv[]) {
         csv.unsetf(std::ios::fixed);
     }
 
-    // Resumo
     std::vector<double> acceptCalibration, acceptValidation, ownValidation;
     std::map<int, std::vector<double>> acceptByJobs, ownByJobs;
     std::map<std::string, std::vector<double>> acceptByGroup, ownByGroup;

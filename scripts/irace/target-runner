@@ -7,7 +7,7 @@ config_id=$1; instance_id=$2; seed=$3; instance=$4; shift 4
 binary=${BINARY:-build/mainSMRDSDST}
 budget=${BUDGET_CALLS:-}
 fixed_ptl=${PTL:-}
-ptl_by_size=${PTL_BY_SIZE:-}
+ptl_by_size=${PTL_BY_SIZE:-"25:1875 50:10750 75:25500 100:45750 125:65250 150:83000"}
 anand_csv=${ANAND_CSV:-data/instances/ILS-BS/ResultsILS-BS.csv}
 export TMAX_MODE=${TMAX_MODE:-descent}
 if [[ $TMAX_MODE == fixed ]]; then

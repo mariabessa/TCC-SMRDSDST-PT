@@ -1,0 +1,6 @@
+data/instances/Instances/in02_228.dat
+data/instances/Instances/in02_357.dat
+data/instances/Instances/in10_190.dat
+data/instances/Instances/in10_326.dat
+data/instances/Instances/in18_199.dat
+data/instances/Instances/in18_303.dat

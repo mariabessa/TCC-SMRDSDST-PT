@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # target-runner CONFIG_ID INSTANCE_ID SEED INSTANCE [params] -> gap % sobre o melhor do Anand
 set -u
+export LC_ALL=C
 config_id=$1; instance_id=$2; seed=$3; instance=$4; shift 4
 
 binary=${BINARY:-build/mainSMRDSDST}

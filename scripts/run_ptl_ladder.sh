@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Uso: bash scripts/run_ptl_ladder.sh [BINARIO] [LISTA_INSTANCIAS] [DIR_SAIDA]
 set -euo pipefail
+export LC_ALL=C
 
 binary=${1:-build/mainSMRDSDST}
 list=${2:-scripts/ladder_instances.txt}
@@ -81,7 +82,7 @@ for jobs in $(printf '%s\n' "${!by_size[@]}" | sort -n); do
       echo "$jobs,$level,$ptl,$name,$cmax,$best,$gap,$time_ms,$validation" >> "$results"
       echo "$(date +%T) n=$jobs ptl=$ptl $name cmax=$cmax gap=$gap% $validation"
     done
-    gap=$(awk -F, -v j="$jobs" -v l="$level" '$1 == j && $2 == l { s += $7; k++ } END { printf "%.4f", s / k }' "$results")
+    gap=$(awk -F, -v j="$jobs" -v l="$level" '$1 == j && $2 == l { s += 100 * ($5 - $6) / $6; k++ } END { printf "%.4f", s / k }' "$results")
     echo "n=$jobs ptl=$ptl gap_medio=$gap%" | tee -a "$summary"
     if [[ -n $previous_gap ]] && awk -v a="$previous_gap" -v b="$gap" -v m="$min_gain" 'BEGIN { exit !(a - b < m) }'; then
       chosen=$previous_ptl status="estabilizou"

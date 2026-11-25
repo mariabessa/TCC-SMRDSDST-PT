@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 
 binary=${1:-./mainSMRDSDST}
 mode=${2:-beam}

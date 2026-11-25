@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Uso: bash scripts/run_warmstart_batch.sh [BINARIO] [DIR_INSTANCIAS] [DIR_SAIDA] [PROB] [AMOSTRAS] [MAX_INSTANCIAS]
 set -euo pipefail
+export LC_ALL=C
 
 binary=${1:-build/mainSMRDSDST}
 input_dir=${2:-data/instances/Instances}

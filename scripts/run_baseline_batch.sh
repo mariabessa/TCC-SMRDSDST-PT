@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Uso: bash scripts/run_baseline_batch.sh [BINARIO] [DIR_INSTANCIAS] [CSV_ANAND] [DIR_SAIDA] [PTL] [MAX_INSTANCIAS]
 set -euo pipefail
+export LC_ALL=C
 
 binary=${1:-build/mainSMRDSDST}
 input_dir=${2:-data/instances/Instances}

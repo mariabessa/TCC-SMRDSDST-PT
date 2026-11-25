@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Uso: bash scripts/run_convergence.sh [BINARIO] [LISTA_INSTANCIAS] [DIR_SAIDA]
 set -euo pipefail
+export LC_ALL=C
 
 binary=${1:-build/mainSMRDSDST}
 list=${2:-scripts/convergence_instances.txt}

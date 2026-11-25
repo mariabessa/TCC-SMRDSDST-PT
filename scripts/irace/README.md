@@ -1,7 +1,8 @@
 # irace
 
 ```bash
-irace --scenario scripts/irace/scenario.txt
+bash scripts/irace/run_irace.sh --check
+nohup bash scripts/irace/run_irace.sh > irace.log 2>&1 &
 ```
 
 - Uma instancia por vez (`parallel = 1`), 6 replicas e 6 threads.

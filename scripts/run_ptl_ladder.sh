@@ -5,7 +5,7 @@ export LC_ALL=C
 
 binary=${1:-build/mainSMRDSDST}
 list=${2:-scripts/ladder_instances.txt}
-output_dir=${3:-results/SMRDSDST/PTL_ladder}
+output_dir=${3:-results/SMRDSDST/PTL_ladder_311}
 
 ptl_max=${PTL_MAX:-"25:7500 50:43000 75:102000 100:183000 125:261000 150:332000"}
 time_cap=${TIME_CAP:-"25:6 50:33 75:92 100:192 125:335 150:516"}
@@ -19,8 +19,8 @@ temp_min=${TEMP_MIN:-0.01}
 temp_distribution=${TEMP_DIST:-2}
 update_type=${UPDATE_TYPE:-1}
 update_freq=${UPDATE_FREQ:-4}
-construction=${CONSTRUCTION:-random}
-operators=${NEIGHBOR_OPERATORS:-1111111111}
+construction=${CONSTRUCTION:-beam}
+operators=${NEIGHBOR_OPERATORS:-0111100001}
 export TMAX_MODE=${TMAX_MODE:-descent} NEIGHBOR_MODE=${NEIGHBOR_MODE:-random}
 export NEIGHBOR_OPERATORS=$operators
 
@@ -62,7 +62,7 @@ chosen_all=""
 for jobs in $(printf '%s\n' "${!by_size[@]}" | sort -n); do
   max=$(lookup "$ptl_max" "$jobs")
   limit=$(lookup "$time_cap" "$jobs")
-  previous_gap="" previous_ptl="" chosen="" status=""
+  gaps=() ptls=() chosen="" status=""
   for level in $levels; do
     ptl=$(( max * level / 8 ))
     temp_update=$(( ptl / update_freq ))
@@ -84,13 +84,22 @@ for jobs in $(printf '%s\n' "${!by_size[@]}" | sort -n); do
     done
     gap=$(awk -F, -v j="$jobs" -v l="$level" '$1 == j && $2 == l { s += 100 * ($5 - $6) / $6; k++ } END { printf "%.4f", s / k }' "$results")
     echo "n=$jobs ptl=$ptl gap_medio=$gap%" | tee -a "$summary"
-    if [[ -n $previous_gap ]] && awk -v a="$previous_gap" -v b="$gap" -v m="$min_gain" 'BEGIN { exit !(a - b < m) }'; then
-      chosen=$previous_ptl status="estabilizou"
+    gaps+=("$gap") ptls+=("$ptl")
+    k=${#gaps[@]}
+    if (( k >= 3 )) && awk -v a="${gaps[k-3]}" -v b="${gaps[k-2]}" -v c="$gap" -v m="$min_gain" \
+        'BEGIN { exit !(a - b < m && b - c < m) }'; then
+      chosen=${ptls[k-3]} status="estabilizou"
       break
     fi
-    previous_gap=$gap previous_ptl=$ptl
   done
-  if [[ -z $chosen ]]; then chosen=$previous_ptl status="ainda melhorando no maximo"; fi
+  if [[ -z $chosen ]]; then
+    k=${#gaps[@]}
+    if (( k >= 2 )) && awk -v a="${gaps[k-2]}" -v b="${gaps[k-1]}" -v m="$min_gain" 'BEGIN { exit !(a - b < m) }'; then
+      chosen=${ptls[k-2]} status="estabilizou no ultimo degrau"
+    else
+      chosen=${ptls[k-1]} status="ainda melhorando no maximo"
+    fi
+  fi
   echo "n=$jobs PTL escolhido=$chosen ($status)" | tee -a "$summary"
   chosen_all+="$jobs:$chosen "
 done

@@ -6,7 +6,8 @@ binary=${1:-build/mainSMRDSDST}
 list=${2:-scripts/convergence_instances.txt}
 output_dir=${3:-results/SMRDSDST/Convergence_r6t6}
 
-ptl_cap=${PTL_CAP:-"25:4800 50:19200 75:52400 100:83600 125:122000 150:152000"}
+ptl_cap=${PTL_CAP:-"25:20000 50:110000 75:260000 100:450000 125:650000 150:850000"}
+time_cap=${TIME_CAP:-"25:6 50:33 75:92 100:192 125:335 150:516"}
 replicas=${REPLICAS:-6}
 threads=${THREADS:-$replicas}
 mcl=${MCL:-500}
@@ -25,6 +26,7 @@ mapfile -t instances < <(grep -v '^\s*$' "$list")
 cat > "$output_dir/config.txt" <<CFG
 date=$(date -Iseconds)
 ptl_cap=$ptl_cap
+time_cap=$time_cap
 replicas=$replicas
 threads=$threads
 mcl=$mcl
@@ -47,9 +49,11 @@ for instance in "${instances[@]}"; do
   ptl=""
   for pair in $ptl_cap; do [[ ${pair%%:*} == "$jobs" ]] && ptl=${pair##*:}; done
   [[ -z $ptl ]] && { echo "sem PTL para n=$jobs" >&2; exit 1; }
+  limit=0
+  for pair in $time_cap; do [[ ${pair%%:*} == "$jobs" ]] && limit=${pair##*:}; done
   temp_update=$(( ptl / update_freq ))
   NEIGHBOR_MODE="$neighbor_mode" NEIGHBOR_OPERATORS="$operators" \
-    CONVERGENCE_CSV="$output_dir/curves/$name.csv" \
+    TIME_LIMIT="$limit" CONVERGENCE_CSV="$output_dir/curves/$name.csv" \
     "$binary" "$instance" pt "$temp_min" 1 "$replicas" "$mcl" "$ptl" \
     "$temp_distribution" "$update_type" "$temp_update" "$threads" \
     "$construction" 0.2 2 8 0.01 0.5 > "$output_dir/logs/$name.log"
@@ -57,6 +61,6 @@ for instance in "${instances[@]}"; do
   sequence=$(awk -F= '$1 == "sequence" { print $2 }' "$output_dir/logs/$name.log")
   "$binary" "$instance" validate-solution "$solution" $sequence \
     | awk -F': ' '$1 == "overall" { print $2 }' > "$output_dir/logs/$name.validation"
-  echo "$(date +%T) $name n=$jobs ptl=$ptl solution=$solution $(cat "$output_dir/logs/$name.validation")"
+  echo "$(date +%T) $name n=$jobs ptl=$ptl limite=${limit}s solution=$solution $(cat "$output_dir/logs/$name.validation")"
 done
 echo "curves=$output_dir/curves"
